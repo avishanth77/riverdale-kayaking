@@ -9,6 +9,8 @@ npm-debug.log*
 # Environment & secrets
 .env
 .env.local
+data/admin.json
+PROJECT_CHAT_HISTORY.md
 
 # OS files
 .DS_Store

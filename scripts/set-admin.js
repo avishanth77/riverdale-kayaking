@@ -25,7 +25,7 @@ async function run() {
   await db.initDB();
 
   const salt = crypto.randomBytes(16).toString('hex');
-  const passwordHash = crypto.createHash('sha256').update(`${newPassword}:${salt}`).digest('hex');
+  const passwordHash = 'scrypt$' + crypto.scryptSync(newPassword, salt, 64).toString('hex');
 
   await db.saveAdminCredentials(newUsername.trim(), passwordHash, salt);
 

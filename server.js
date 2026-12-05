@@ -5,10 +5,16 @@ const fs = require('fs');
 const crypto = require('crypto');
 const multer = require('multer');
 const cookieParser = require('cookie-parser');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const { z } = require('zod');
 const db = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Trust Render / reverse proxy for accurate client IP & HTTPS detection
+app.set('trust proxy', 1);
 
 // Directories
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
@@ -18,28 +24,118 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 if (!fs.existsSync(PUBLIC_DIR)) fs.mkdirSync(PUBLIC_DIR, { recursive: true });
 
+// Security Headers
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.tailwindcss.com"],
+      scriptSrcAttr: ["'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+      imgSrc: ["'self'", "data:", "https:"],
+      connectSrc: ["'self'"],
+      frameAncestors: ["'none'"]
+    }
+  },
+  frameguard: { action: 'deny' }
+}));
+
 // Middleware
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(cookieParser());
 
-// Serve uploaded images statically
-app.use('/uploads', express.static(UPLOADS_DIR));
+// Serve uploaded images statically with nosniff
+app.use('/uploads', express.static(UPLOADS_DIR, {
+  setHeaders: (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  }
+}));
+
+// Rate Limiters
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many login attempts. Please try again in 15 minutes.' }
+});
+
+const bookingLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many booking requests. Please try again later.' }
+});
 
 // -------------------------------------------------------------
-// Helper: Password Hashing & Auth
+// Helper: Password Hashing (scrypt + legacy SHA-256 migration) & Auth
 // -------------------------------------------------------------
 const DEFAULT_SALT = 'riverdale_salt_2026';
 
 function hashPassword(password, salt = DEFAULT_SALT) {
-  return crypto.createHash('sha256').update(`${password}:${salt}`).digest('hex');
+  return 'scrypt$' + crypto.scryptSync(String(password), String(salt), 64).toString('hex');
+}
+
+function verifyPassword(password, storedHash, salt = DEFAULT_SALT) {
+  if (!storedHash || typeof storedHash !== 'string') return { valid: false, needsUpgrade: false };
+
+  if (storedHash.startsWith('scrypt$')) {
+    const expectedHex = storedHash.slice(7);
+    const derived = crypto.scryptSync(String(password), String(salt), 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return { valid: false, needsUpgrade: false };
+    return { valid: crypto.timingSafeEqual(derived, expected), needsUpgrade: false };
+  }
+
+  // Legacy SHA-256 verification with constant-time comparison
+  const legacyHex = crypto.createHash('sha256').update(`${password}:${salt}`).digest('hex');
+  const a = Buffer.from(legacyHex, 'hex');
+  const b = Buffer.from(storedHash, 'hex');
+  if (a.length !== b.length) return { valid: false, needsUpgrade: false };
+  const valid = crypto.timingSafeEqual(a, b);
+  return { valid, needsUpgrade: valid };
+}
+
+function isSameOriginRequest(req) {
+  const host = req.get('host');
+  const origin = req.get('origin');
+  const referer = req.get('referer');
+
+  if (origin) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  if (referer) {
+    try {
+      return new URL(referer).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 // Auth Middleware
 async function requireAuth(req, res, next) {
-  const token = req.cookies.admin_token || req.headers.authorization?.replace('Bearer ', '');
+  const bearerToken = req.headers.authorization?.replace('Bearer ', '');
+  const cookieToken = req.cookies.admin_token;
+  const token = cookieToken || bearerToken;
+
   if (!token) {
     return res.status(401).json({ success: false, message: 'Authentication required' });
+  }
+
+  // CSRF defense for cookie-authenticated state-changing requests
+  if (cookieToken && !bearerToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (!isSameOriginRequest(req)) {
+      return res.status(403).json({ success: false, message: 'Cross-origin state-changing request blocked' });
+    }
   }
 
   try {
@@ -57,7 +153,7 @@ async function requireAuth(req, res, next) {
 }
 
 // -------------------------------------------------------------
-// Multer Configuration for Image Uploads
+// Multer Configuration for Image Uploads (Strict Extension, MIME & Magic Bytes)
 // -------------------------------------------------------------
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
@@ -66,41 +162,72 @@ const storage = multer.diskStorage({
   filename: function (req, file, cb) {
     const ext = path.extname(file.originalname).toLowerCase();
     const safeBaseName = path.basename(file.originalname, ext).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 30);
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e6);
+    const uniqueSuffix = Date.now() + '-' + crypto.randomBytes(4).toString('hex');
     cb(null, `${safeBaseName}-${uniqueSuffix}${ext}`);
   }
 });
 
 const upload = multer({
   storage: storage,
-  limits: { fileSize: 15 * 1024 * 1024 }, // 15MB limit
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit
   fileFilter: function (req, file, cb) {
-    const allowed = /jpeg|jpg|png|webp|gif|svg/;
+    const allowedExt = /^(jpeg|jpg|png|webp|gif)$/;
+    const allowedMime = /^image\/(jpeg|jpg|png|webp|gif)$/;
     const ext = path.extname(file.originalname).toLowerCase().replace('.', '');
-    const mime = file.mimetype;
-    if (allowed.test(ext) || allowed.test(mime)) {
+    const mime = (file.mimetype || '').toLowerCase();
+    if (allowedExt.test(ext) && allowedMime.test(mime)) {
       return cb(null, true);
     }
-    cb(new Error('Only image files (JPEG, PNG, WebP, GIF, SVG) are allowed!'));
+    cb(new Error('Only raster image files (JPEG, PNG, WebP, GIF) are allowed!'));
   }
 });
+
+function hasValidImageMagicBytes(filePath) {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+    fs.closeSync(fd);
+    if (bytesRead < 4) return false;
+
+    // JPEG: FF D8 FF
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+    // GIF: GIF87a or GIF89a
+    if (buf.subarray(0, 4).toString('ascii') === 'GIF8') return true;
+    // WebP: RIFF....WEBP
+    if (bytesRead >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return true;
+
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 // -------------------------------------------------------------
 // Authentication Endpoints
 // -------------------------------------------------------------
-app.post('/api/admin/login', async (req, res) => {
+app.post('/api/admin/login', loginLimiter, async (req, res) => {
   const { username, password } = req.body;
-  if (!username || !password) {
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
     return res.status(400).json({ success: false, message: 'Username and password required' });
   }
 
   try {
     const adminData = await db.getAdminData();
     const salt = adminData.salt || DEFAULT_SALT;
-    const computedHash = hashPassword(password, salt);
+    const { valid, needsUpgrade } = verifyPassword(password, adminData.passwordHash, salt);
 
-    if (username !== (adminData.username || 'admin') || computedHash !== adminData.passwordHash) {
+    if (username !== (adminData.username || 'admin') || !valid) {
       return res.status(401).json({ success: false, message: 'Invalid username or password' });
+    }
+
+    // Transparently upgrade legacy SHA-256 hashes to scrypt on login
+    if (needsUpgrade) {
+      const newSalt = crypto.randomBytes(16).toString('hex');
+      const newHash = hashPassword(password, newSalt);
+      await db.saveAdminCredentials(null, newHash, newSalt);
     }
 
     // Generate secure session token
@@ -109,12 +236,14 @@ app.post('/api/admin/login', async (req, res) => {
 
     await db.addAdminSession(token, expiresAt);
 
+    const isHttps = process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https';
+
     // Set cookie
     res.cookie('admin_token', token, {
       httpOnly: true,
-      secure: false, // Set to true on HTTPS
+      secure: isHttps,
       maxAge: 7 * 24 * 60 * 60 * 1000,
-      sameSite: 'lax',
+      sameSite: 'strict',
       path: '/'
     });
 
@@ -161,25 +290,26 @@ app.get('/api/admin/me', async (req, res) => {
 
 app.post('/api/admin/change-credentials', requireAuth, async (req, res) => {
   const { currentPassword, newUsername, newPassword } = req.body;
-  if (!currentPassword) {
+  if (typeof currentPassword !== 'string' || !currentPassword) {
     return res.status(400).json({ success: false, message: 'Current password is required to verify identity' });
   }
 
   try {
     const adminData = await db.getAdminData();
     const salt = adminData.salt || DEFAULT_SALT;
-    if (hashPassword(currentPassword, salt) !== adminData.passwordHash) {
+    const { valid } = verifyPassword(currentPassword, adminData.passwordHash, salt);
+    if (!valid) {
       return res.status(400).json({ success: false, message: 'Current password is incorrect' });
     }
 
     let finalUsername = adminData.username || 'admin';
-    if (newUsername && newUsername.trim()) {
-      finalUsername = newUsername.trim();
+    if (typeof newUsername === 'string' && newUsername.trim()) {
+      finalUsername = newUsername.trim().slice(0, 64);
     }
 
     let newHash = adminData.passwordHash;
     let newSalt = salt;
-    if (newPassword && newPassword.trim()) {
+    if (typeof newPassword === 'string' && newPassword.trim()) {
       if (newPassword.trim().length < 6) {
         return res.status(400).json({ success: false, message: 'New password must be at least 6 characters' });
       }
@@ -201,14 +331,15 @@ app.post('/api/admin/change-credentials', requireAuth, async (req, res) => {
 
 app.post('/api/admin/change-password', requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body;
-  if (!currentPassword || !newPassword || newPassword.length < 6) {
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || newPassword.length < 6) {
     return res.status(400).json({ success: false, message: 'New password must be at least 6 characters' });
   }
 
   try {
     const adminData = await db.getAdminData();
     const salt = adminData.salt || DEFAULT_SALT;
-    if (hashPassword(currentPassword, salt) !== adminData.passwordHash) {
+    const { valid } = verifyPassword(currentPassword, adminData.passwordHash, salt);
+    if (!valid) {
       return res.status(400).json({ success: false, message: 'Current password is incorrect' });
     }
 
@@ -222,11 +353,15 @@ app.post('/api/admin/change-password', requireAuth, async (req, res) => {
 });
 
 // -------------------------------------------------------------
-// Image Upload Endpoint (Protected)
+// Image Upload Endpoint (Protected + Magic-Byte Checked)
 // -------------------------------------------------------------
 app.post('/api/upload', requireAuth, upload.single('photo'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ success: false, message: 'No file uploaded' });
+  }
+  if (!hasValidImageMagicBytes(req.file.path)) {
+    try { fs.unlinkSync(req.file.path); } catch (_) {}
+    return res.status(400).json({ success: false, message: 'Invalid image file signature' });
   }
   const fileUrl = `/uploads/${req.file.filename}`;
   res.json({
@@ -250,13 +385,54 @@ app.get('/api/content', async (req, res) => {
   }
 });
 
+const ALLOWED_CONTENT_KEYS = ['hero', 'about', 'tours', 'why', 'instagram', 'reelSlides', 'packages', 'contact', 'faq'];
+
+const imageSrcSchema = z.string().trim().max(1000).refine(
+  (val) => val.startsWith('/uploads/') || val.startsWith('https://') || val.startsWith('http://'),
+  'Invalid image URL scheme'
+);
+
+const instagramPostSchema = z.object({
+  src: imageSrcSchema.optional(),
+  alt: z.string().trim().max(200).optional(),
+  likes: z.union([z.string(), z.number()]).optional(),
+  comments: z.union([z.string(), z.number()]).optional(),
+  location: z.string().trim().max(120).optional(),
+  caption: z.string().trim().max(1000).optional(),
+  tags: z.string().trim().max(300).optional()
+});
+
+const packageSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  price: z.coerce.number().min(0).max(1000000),
+  description: z.string().trim().max(1000).optional(),
+  slot: z.string().trim().max(100).optional(),
+  duration: z.string().trim().max(100).optional(),
+  badge: z.string().trim().max(60).optional()
+});
+
+const bookingSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  contact: z.string().trim().min(3).max(120),
+  tourId: z.string().trim().max(80).optional(),
+  date: z.string().trim().min(4).max(40),
+  slot: z.string().trim().max(80).optional(),
+  kayakers: z.coerce.number().int().min(1).max(50).default(2),
+  notes: z.string().trim().max(1000).optional()
+});
+
 app.put('/api/content', requireAuth, async (req, res) => {
   try {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      return res.status(400).json({ success: false, message: 'Invalid content payload' });
+    }
     const current = await db.getContent();
-    const updated = {
-      ...current,
-      ...req.body
-    };
+    const updated = { ...current };
+    for (const key of ALLOWED_CONTENT_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(req.body, key)) {
+        updated[key] = req.body[key];
+      }
+    }
     await db.saveContent(updated);
     res.json({ success: true, message: 'Content updated successfully', content: updated });
   } catch (err) {
@@ -267,7 +443,17 @@ app.put('/api/content', requireAuth, async (req, res) => {
 
 app.put('/api/content/photos', requireAuth, async (req, res) => {
   try {
-    const { hero, about, tours, why } = req.body;
+    const photoSectionSchema = z.record(z.string(), z.string().max(1000)).optional();
+    const parsed = z.object({
+      hero: photoSectionSchema,
+      about: photoSectionSchema,
+      tours: photoSectionSchema,
+      why: photoSectionSchema
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: 'Invalid photos payload' });
+    }
+    const { hero, about, tours, why } = parsed.data;
     const current = await db.getContent();
 
     if (hero) current.hero = { ...(current.hero || {}), ...hero };
@@ -286,18 +472,23 @@ app.put('/api/content/photos', requireAuth, async (req, res) => {
 // Instagram photos management
 app.post('/api/content/instagram', requireAuth, async (req, res) => {
   try {
+    const parsed = instagramPostSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: 'Invalid Instagram post payload' });
+    }
+    const d = parsed.data;
     const current = await db.getContent();
     if (!Array.isArray(current.instagram)) current.instagram = [];
 
     const newPost = {
       id: 'insta-' + Date.now(),
-      src: req.body.src || 'https://images.pexels.com/photos/1927054/pexels-photo-1927054.jpeg?auto=compress&cs=tinysrgb&w=900&fm=webp',
-      alt: req.body.alt || 'Riverdale Kayaking Kadalundi photo',
-      likes: String(req.body.likes || Math.floor(300 + Math.random() * 400)),
-      comments: String(req.body.comments || Math.floor(15 + Math.random() * 30)),
-      location: req.body.location || 'Balathiruthi, Kadalundi',
-      caption: req.body.caption || 'Another peaceful day gliding on Kadalundi mangrove waters! 🛶🌿',
-      tags: req.body.tags || '#RiverdaleKayaking #Kadalundi #MangrovePaddle'
+      src: d.src || 'https://images.pexels.com/photos/1927054/pexels-photo-1927054.jpeg?auto=compress&cs=tinysrgb&w=900&fm=webp',
+      alt: d.alt || 'Riverdale Kayaking Kadalundi photo',
+      likes: String(d.likes ?? crypto.randomInt(300, 700)),
+      comments: String(d.comments ?? crypto.randomInt(15, 45)),
+      location: d.location || 'Balathiruthi, Kadalundi',
+      caption: d.caption || 'Another peaceful day gliding on Kadalundi mangrove waters! 🛶🌿',
+      tags: d.tags || '#RiverdaleKayaking #Kadalundi #MangrovePaddle'
     };
 
     current.instagram.unshift(newPost);
@@ -310,6 +501,10 @@ app.post('/api/content/instagram', requireAuth, async (req, res) => {
 
 app.put('/api/content/instagram/:id', requireAuth, async (req, res) => {
   try {
+    const parsed = instagramPostSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: 'Invalid Instagram post update' });
+    }
     const current = await db.getContent();
     const id = req.params.id;
     const index = (current.instagram || []).findIndex(p => p.id === id);
@@ -317,9 +512,16 @@ app.put('/api/content/instagram/:id', requireAuth, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Instagram photo not found' });
     }
 
+    const d = parsed.data;
     current.instagram[index] = {
       ...current.instagram[index],
-      ...req.body,
+      ...(d.src !== undefined && { src: d.src }),
+      ...(d.alt !== undefined && { alt: d.alt }),
+      ...(d.likes !== undefined && { likes: String(d.likes) }),
+      ...(d.comments !== undefined && { comments: String(d.comments) }),
+      ...(d.location !== undefined && { location: d.location }),
+      ...(d.caption !== undefined && { caption: d.caption }),
+      ...(d.tags !== undefined && { tags: d.tags }),
       id: id // preserve ID
     };
 
@@ -378,10 +580,11 @@ app.get('/api/packages', async (req, res) => {
 
 app.post('/api/packages', requireAuth, async (req, res) => {
   try {
-    const { name, price, description, slot, duration, badge } = req.body;
-    if (!name || price === undefined) {
-      return res.status(400).json({ success: false, message: 'Package name and price are required' });
+    const parsed = packageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: 'Package name and valid price are required' });
     }
+    const { name, price, description, slot, duration, badge } = parsed.data;
 
     const content = await db.getContent();
     if (!Array.isArray(content.packages)) content.packages = [];
@@ -389,12 +592,12 @@ app.post('/api/packages', requireAuth, async (req, res) => {
     const id = 'pkg-' + Date.now();
     const newPkg = {
       id,
-      name: String(name).trim(),
-      price: Number(price) || 0,
-      description: String(description || '').trim(),
-      slot: String(slot || 'Morning 9:00 AM').trim(),
-      duration: String(duration || '2.5 Hours').trim(),
-      badge: String(badge || '').trim()
+      name,
+      price,
+      description: description || '',
+      slot: slot || 'Morning 9:00 AM',
+      duration: duration || '2.5 Hours',
+      badge: badge || ''
     };
 
     content.packages.push(newPkg);
@@ -409,7 +612,11 @@ app.post('/api/packages', requireAuth, async (req, res) => {
 app.put('/api/packages/:id', requireAuth, async (req, res) => {
   try {
     const id = req.params.id;
-    const { name, price, description, slot, duration, badge } = req.body;
+    const parsed = packageSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: 'Invalid package update payload' });
+    }
+    const { name, price, description, slot, duration, badge } = parsed.data;
 
     const content = await db.getContent();
     if (!Array.isArray(content.packages)) content.packages = [];
@@ -467,19 +674,14 @@ const TOUR_PRICE_MAP = {
 };
 
 // Public Booking Submission (From Customer Website)
-app.post('/api/bookings', async (req, res) => {
+app.post('/api/bookings', bookingLimiter, async (req, res) => {
   try {
-    const { name, contact, tourId, date, slot, kayakers, notes } = req.body;
-
-    if (!name || !contact || !date) {
-      return res.status(400).json({ success: false, message: 'Please provide name, contact, and date' });
+    const parsed = bookingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ success: false, message: 'Please provide valid name, contact, date, and kayaker count (1-50)' });
     }
 
-    const count = parseInt(kayakers || '2', 10);
-    if (isNaN(count) || count < 1 || count > 50) {
-      return res.status(400).json({ success: false, message: 'Invalid number of kayakers' });
-    }
-
+    const { name, contact, tourId, date, slot, kayakers: count, notes } = parsed.data;
     const tourKey = tourId || 'sunrise-paddling';
 
     // Fetch dynamic package price from database
@@ -500,7 +702,7 @@ app.post('/api/bookings', async (req, res) => {
     const totalPrice = unitPrice * count;
 
     const currentYear = new Date().getFullYear();
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
+    const randomSuffix = crypto.randomInt(1000, 10000);
     const refId = `RDK-${currentYear}-${randomSuffix}`;
     const bookingId = `bk-${Date.now()}`;
 

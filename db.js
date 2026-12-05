@@ -1,5 +1,6 @@
 require('dotenv').config();
 const mongoose = require('mongoose');
+const crypto = require('crypto');
 const fs = require('fs');
 const fsPromises = require('fs').promises;
 const path = require('path');
@@ -174,7 +175,7 @@ async function updateBooking(refId, updates) {
     const updated = await BookingModel.findOneAndUpdate(
       { refId },
       { $set: updates },
-      { new: true }
+      { returnDocument: 'after' }
     ).lean();
     return updated;
   }
@@ -212,7 +213,7 @@ async function saveContent(newData) {
     await ContentModel.findOneAndUpdate(
       { key: 'site_content' },
       { $set: { data: newData, updatedAt: new Date() } },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
   // Also keep local file in sync
@@ -223,6 +224,10 @@ async function saveContent(newData) {
 }
 
 // --- ADMIN & SESSIONS ---
+function hashSessionToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 async function getAdminData() {
   if (isConnected) {
     const doc = await AdminModel.findOne().lean();
@@ -242,7 +247,7 @@ async function saveAdminCredentials(newUsername, passwordHash, salt) {
     await AdminModel.findOneAndUpdate(
       {},
       { $set: updateObj },
-      { upsert: true, new: true }
+      { upsert: true, returnDocument: 'after' }
     );
   }
   const admin = await readJsonFile(ADMIN_FILE, {});
@@ -260,24 +265,26 @@ async function saveAdminPassword(passwordHash, salt) {
 }
 
 async function addAdminSession(token, expiresAt) {
+  const tokenHash = hashSessionToken(token);
   if (isConnected) {
     await AdminModel.findOneAndUpdate(
       {},
-      { $push: { sessions: { token, expiresAt: new Date(expiresAt) } } }
+      { $push: { sessions: { token: tokenHash, expiresAt: new Date(expiresAt) } } }
     );
   }
   const admin = await readJsonFile(ADMIN_FILE, {});
   if (!Array.isArray(admin.activeSessions)) admin.activeSessions = [];
-  admin.activeSessions.push({ token, expiresAt: new Date(expiresAt).toISOString() });
+  admin.activeSessions.push({ token: tokenHash, expiresAt: new Date(expiresAt).toISOString() });
   await writeJsonFile(ADMIN_FILE, admin);
 }
 
 async function validateAdminSession(token) {
   if (!token) return false;
+  const tokenHash = hashSessionToken(token);
 
   if (isConnected) {
     const doc = await AdminModel.findOne({
-      'sessions.token': token,
+      'sessions.token': tokenHash,
       'sessions.expiresAt': { $gt: new Date() }
     });
     return !!doc;
@@ -286,19 +293,20 @@ async function validateAdminSession(token) {
   const admin = await readJsonFile(ADMIN_FILE, {});
   const sessions = Array.isArray(admin.activeSessions) ? admin.activeSessions : [];
   const now = new Date();
-  return sessions.some(s => s.token === token && new Date(s.expiresAt) > now);
+  return sessions.some(s => s.token === tokenHash && new Date(s.expiresAt) > now);
 }
 
 async function removeAdminSession(token) {
+  const tokenHash = hashSessionToken(token);
   if (isConnected) {
     await AdminModel.findOneAndUpdate(
       {},
-      { $pull: { sessions: { token } } }
+      { $pull: { sessions: { token: tokenHash } } }
     );
   }
   const admin = await readJsonFile(ADMIN_FILE, {});
   if (Array.isArray(admin.activeSessions)) {
-    admin.activeSessions = admin.activeSessions.filter(s => s.token !== token);
+    admin.activeSessions = admin.activeSessions.filter(s => s.token !== tokenHash);
     await writeJsonFile(ADMIN_FILE, admin);
   }
 }

@@ -1486,6 +1486,23 @@
       const instaGrid = document.getElementById('instagram-grid');
       const instaModal = document.getElementById('insta-modal');
 
+      function escapeHtml(val) {
+        return String(val ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function sanitizeImageUrl(url) {
+        const s = String(url ?? '').trim();
+        if (s.startsWith('/uploads/') || s.startsWith('https://') || s.startsWith('http://')) {
+          return s;
+        }
+        return '';
+      }
+
       function renderInstagramGrid() {
         if (!instaGrid) return;
         instaGrid.innerHTML = '';
@@ -1496,18 +1513,18 @@
           tile.setAttribute('aria-label', `Open Instagram post ${idx + 1} from @riverdale_kayaking`);
           tile.innerHTML = `
             <img
-              src="${post.src}"
-              alt="${post.alt || 'Riverdale Kayaking River Photo'}"
+              src="${escapeHtml(sanitizeImageUrl(post.src))}"
+              alt="${escapeHtml(post.alt || 'Riverdale Kayaking River Photo')}"
               loading="lazy"
               class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
               onerror="this.src='https://placehold.co/800x800/0d323b/dfb472?text=@riverdale_kayaking';"
             />
             <div class="absolute inset-0 bg-river-950/75 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col items-center justify-center p-4 text-center text-white">
               <div class="flex items-center gap-4 text-xs sm:text-sm font-semibold mb-2">
-                <span class="inline-flex items-center gap-1"><span class="text-gold-400">♥</span> ${post.likes || '450'}</span>
-                <span class="inline-flex items-center gap-1">💬 ${post.comments || '25'}</span>
+                <span class="inline-flex items-center gap-1"><span class="text-gold-400">♥</span> ${escapeHtml(post.likes || '450')}</span>
+                <span class="inline-flex items-center gap-1">💬 ${escapeHtml(post.comments || '25')}</span>
               </div>
-              <p class="text-[11px] sm:text-xs text-white/90 line-clamp-3 max-w-[90%]">${post.caption || ''}</p>
+              <p class="text-[11px] sm:text-xs text-white/90 line-clamp-3 max-w-[90%]">${escapeHtml(post.caption || '')}</p>
             </div>
           `;
           tile.addEventListener('click', () => openInstaModal(post));
@@ -1678,7 +1695,7 @@
           if (idx === packages.length - 1) article.classList.add('lg:last:pr-0');
 
           const iconSvg = TOUR_ICONS[idx % TOUR_ICONS.length];
-          const badgeHtml = pkg.badge ? `<span class="inline-block px-2.5 py-0.5 rounded bg-gold-500/20 border border-gold-500/40 text-gold-400 text-[10px] font-bold uppercase tracking-wider">${pkg.badge}</span>` : '';
+          const badgeHtml = pkg.badge ? `<span class="inline-block px-2.5 py-0.5 rounded bg-gold-500/20 border border-gold-500/40 text-gold-400 text-[10px] font-bold uppercase tracking-wider">${escapeHtml(pkg.badge)}</span>` : '';
 
           article.innerHTML = `
             <div>
@@ -1686,24 +1703,26 @@
                 <div class="w-11 h-11 text-white/95">${iconSvg}</div>
                 ${badgeHtml}
               </div>
-              <h3 class="font-display font-semibold text-xl text-white tracking-wide mb-1.5">${pkg.name}</h3>
+              <h3 class="font-display font-semibold text-xl text-white tracking-wide mb-1.5">${escapeHtml(pkg.name)}</h3>
               <div class="flex items-baseline gap-2 mb-3">
                 <span class="font-display font-bold text-2xl text-gold-400">₹${Number(pkg.price).toLocaleString('en-IN')}</span>
                 <span class="text-xs text-white/60 uppercase tracking-wider">/ person</span>
               </div>
               <p class="text-xs sm:text-[13px] text-white/75 leading-relaxed mb-6">
-                ${pkg.description || ''}
+                ${escapeHtml(pkg.description || '')}
               </p>
             </div>
             <button
               type="button"
-              onclick="openBookingModal('${pkg.id}', '${pkg.slot || 'Morning 9:00 AM'}')"
-              class="inline-flex items-center gap-2 text-xs font-semibold text-white hover:text-gold-400 transition-colors cursor-pointer w-fit"
+              class="book-pkg-btn inline-flex items-center gap-2 text-xs font-semibold text-white hover:text-gold-400 transition-colors cursor-pointer w-fit"
             >
               <svg class="w-3.5 h-3.5 text-gold-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"/></svg>
               <span>Learn More</span>
             </button>
           `;
+          article.querySelector('.book-pkg-btn').addEventListener('click', () => {
+            openBookingModal(pkg.id, pkg.slot || 'Morning 9:00 AM');
+          });
           grid.appendChild(article);
         });
       }
@@ -1732,7 +1751,7 @@
           btn.type = 'button';
           btn.className = 'w-full text-left px-4 py-2.5 text-xs font-medium text-white/90 hover:bg-white/10 hover:text-gold-400 transition-colors cursor-pointer flex items-center justify-between';
           btn.onclick = () => openBookingModal(pkg.id, pkg.slot || 'Morning 9:00 AM');
-          btn.innerHTML = `<span>${pkg.name}</span><span class="text-gold-400 font-bold ml-2">₹${Number(pkg.price).toLocaleString('en-IN')}</span>`;
+          btn.innerHTML = `<span>${escapeHtml(pkg.name)}</span><span class="text-gold-400 font-bold ml-2">₹${Number(pkg.price).toLocaleString('en-IN')}</span>`;
           dd.appendChild(btn);
         });
       }

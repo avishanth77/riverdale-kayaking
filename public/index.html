@@ -11,6 +11,7 @@
   <meta name="author" content="Riverdale Kayaking Kadalundi" />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://riverdalekayaking.com/" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 
   <!-- Open Graph / Facebook SEO Tags -->
   <meta property="og:type" content="website" />
@@ -869,6 +870,7 @@
             <h3 class="font-display font-bold text-xl text-slatex-900 uppercase mb-3">Transit &amp; Distance</h3>
             <ul class="text-xs sm:text-sm text-slatex-600 space-y-3">
               <li class="flex items-start gap-2.5">
+                <span class="font-bold text-river-850 shrink-0">🚆 Train:</span>
                 <span class="font-bold text-river-850 shrink-0 inline-flex items-center gap-1.5">
                   <svg class="w-4 h-4 text-river-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7h8m-8 4h8m-4 4v2m-4 2h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v12a2 2 0 002 2zm-2 2l-1 2m13-2l1 2"/></svg>
                   Train:
@@ -876,6 +878,7 @@
                 <span><strong>3 km</strong> from Kadalundi Railway Station (5 min drive) / <strong>16 km</strong> from Kozhikode (Calicut) Main Junction.</span>
               </li>
               <li class="flex items-start gap-2.5">
+                <span class="font-bold text-river-850 shrink-0">✈️ Airport:</span>
                 <span class="font-bold text-river-850 shrink-0 inline-flex items-center gap-1.5">
                   <svg class="w-4 h-4 text-river-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5"/></svg>
                   Airport:
@@ -883,6 +886,7 @@
                 <span><strong>18 km</strong> from Calicut International Airport (CCJ) via Airport Road.</span>
               </li>
               <li class="flex items-start gap-2.5">
+                <span class="font-bold text-river-850 shrink-0">🚗 Road:</span>
                 <span class="font-bold text-river-850 shrink-0 inline-flex items-center gap-1.5">
                   <svg class="w-4 h-4 text-river-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 6.75V15m6-6v8.25m.503 3.498l4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 00-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0z"/></svg>
                   Road:
@@ -1134,6 +1138,34 @@
       <form id="booking-form" class="p-6 space-y-4">
         <div id="booking-error" class="hidden rounded-lg bg-red-50 border border-red-200 text-red-700 px-4 py-2.5 text-xs font-medium"></div>
 
+        <!-- Optional Google Sign-In Quick Auto-Fill -->
+        <div id="google-auth-bar" class="hidden rounded-xl border border-slate-200 bg-slatex-100/80 p-3.5">
+          <div id="google-signin-container" class="hidden flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div>
+              <p class="text-xs font-semibold text-slatex-900">Quick Fill with Google</p>
+              <p class="text-[11px] text-slatex-600">Sign in to auto-fill your name &amp; email, or book as guest below.</p>
+            </div>
+            <div id="google-signin-btn" class="shrink-0"></div>
+          </div>
+
+          <div id="google-user-badge" class="hidden flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <img id="google-user-avatar" src="" alt="Google profile" class="w-8 h-8 rounded-full border border-slate-300 object-cover hidden" />
+              <div class="min-w-0">
+                <p id="google-user-name" class="text-xs font-bold text-slatex-900 truncate"></p>
+                <p id="google-user-email" class="text-[11px] text-slatex-600 truncate"></p>
+              </div>
+            </div>
+            <button type="button" id="google-logout-btn" class="text-[11px] font-semibold text-river-700 hover:text-rose-600 underline shrink-0 cursor-pointer">
+              Sign out
+            </button>
+          </div>
+
+          <div id="google-setup-hint" class="hidden text-[11px] text-slatex-600">
+            <span class="font-semibold text-river-850">Google Sign-In ready:</span> Add <code class="px-1 py-0.5 bg-white rounded border border-slate-200">GOOGLE_CLIENT_ID</code> to <code class="px-1 py-0.5 bg-white rounded border border-slate-200">.env</code> to enable the button here.
+          </div>
+        </div>
+
         <div>
           <label for="bm-tour" class="block text-xs font-semibold uppercase tracking-wider text-slatex-900 mb-1.5">River Experience</label>
           <select id="bm-tour" class="w-full rounded-lg border border-slate-300 bg-slatex-100 px-3.5 py-2.5 text-sm text-slatex-900 focus:border-river-700 focus:ring-2 focus:ring-river-400/30 focus:outline-none">
@@ -1319,10 +1351,12 @@
         <div class="pt-5 mt-5 border-t border-slate-200 space-y-4">
           <div class="flex items-center gap-5 text-xs font-semibold text-slatex-900">
             <span class="inline-flex items-center gap-1.5">
+              <span class="text-rose-500">♥</span>
               <svg class="w-4 h-4 text-rose-500" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z"/></svg>
               <span id="insta-modal-likes"></span> likes
             </span>
             <span class="inline-flex items-center gap-1.5">
+              <span>💬</span>
               <svg class="w-4 h-4 text-river-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 20.25c4.97 0 9-3.694 9-8.25s-4.03-8.25-9-8.25S3 7.444 3 12c0 2.104.859 4.023 2.273 5.48.432.447.74 1.04.586 1.641a4.483 4.483 0 01-.923 1.785A5.969 5.969 0 006 21c1.282 0 2.47-.402 3.445-1.087.81.22 1.668.337 2.555.337z"/></svg>
               <span id="insta-modal-comments"></span> comments
             </span>
@@ -1530,6 +1564,8 @@
             />
             <div class="absolute inset-0 bg-river-950/75 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col items-center justify-center p-4 text-center text-white">
               <div class="flex items-center gap-4 text-xs sm:text-sm font-semibold mb-2">
+                <span class="inline-flex items-center gap-1"><span class="text-gold-400">♥</span> ${escapeHtml(post.likes || '450')}</span>
+                <span class="inline-flex items-center gap-1">💬 ${escapeHtml(post.comments || '25')}</span>
                 <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 text-gold-400" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path d="M11.645 20.91l-.007-.003-.022-.012a15.247 15.247 0 01-.383-.218 25.18 25.18 0 01-4.244-3.17C4.688 15.36 2.25 12.174 2.25 8.25 2.25 5.322 4.714 3 7.688 3A5.5 5.5 0 0112 5.052 5.5 5.5 0 0116.313 3c2.973 0 5.437 2.322 5.437 5.25 0 3.925-2.438 7.111-4.739 9.256a25.175 25.175 0 01-4.244 3.17 15.247 15.247 0 01-.383.219l-.022.012-.007.004-.003.001a.752.752 0 01-.704 0l-.003-.001z"/></svg> ${escapeHtml(post.likes || '450')}</span>
                 <span class="inline-flex items-center gap-1"><svg class="w-3.5 h-3.5 text-white/90" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 20.25c4.97 0 9-3.694 9-8.25s-4.03-8.25-9-8.25S3 7.444 3 12c0 2.104.859 4.023 2.273 5.48.432.447.74 1.04.586 1.641a4.483 4.483 0 01-.923 1.785A5.969 5.969 0 006 21c1.282 0 2.47-.402 3.445-1.087.81.22 1.668.337 2.555.337z"/></svg> ${escapeHtml(post.comments || '25')}</span>
               </div>
@@ -1823,6 +1859,124 @@
         bookingModal.classList.add('flex');
         document.body.classList.add('overflow-hidden');
       };
+
+      // ===================================================================
+      // 6B. GOOGLE SIGN-IN FOR BOOKING AUTO-FILL
+      // ===================================================================
+      (function initGoogleCustomerAuth() {
+        const authBar = document.getElementById('google-auth-bar');
+        const signinContainer = document.getElementById('google-signin-container');
+        const signinBtn = document.getElementById('google-signin-btn');
+        const userBadge = document.getElementById('google-user-badge');
+        const userAvatar = document.getElementById('google-user-avatar');
+        const userNameEl = document.getElementById('google-user-name');
+        const userEmailEl = document.getElementById('google-user-email');
+        const logoutBtn = document.getElementById('google-logout-btn');
+        const setupHint = document.getElementById('google-setup-hint');
+        const bmName = document.getElementById('bm-name');
+        const bmContact = document.getElementById('bm-contact');
+
+        if (!authBar) return;
+
+        function applySignedInUser(user) {
+          authBar.classList.remove('hidden');
+          signinContainer.classList.add('hidden');
+          setupHint.classList.add('hidden');
+          userBadge.classList.remove('hidden');
+
+          userNameEl.textContent = user.name || 'Google User';
+          userEmailEl.textContent = user.email || '';
+          const safePic = sanitizeImageUrl(user.picture);
+          if (safePic) {
+            userAvatar.src = safePic;
+            userAvatar.classList.remove('hidden');
+          } else {
+            userAvatar.classList.add('hidden');
+          }
+
+          if (bmName && !bmName.value.trim() && user.name) bmName.value = user.name;
+          if (bmContact && !bmContact.value.trim() && user.email) bmContact.value = user.email;
+        }
+
+        function showSignedOutState(enabled) {
+          userBadge.classList.add('hidden');
+          if (enabled) {
+            authBar.classList.remove('hidden');
+            signinContainer.classList.remove('hidden');
+            setupHint.classList.add('hidden');
+          } else if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+            authBar.classList.remove('hidden');
+            signinContainer.classList.add('hidden');
+            setupHint.classList.remove('hidden');
+          }
+        }
+
+        async function handleGoogleCredential(response) {
+          try {
+            const res = await fetch('/api/auth/google', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ credential: response.credential })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+              throw new Error(data.message || 'Google Sign-In failed');
+            }
+            applySignedInUser(data.user);
+          } catch (err) {
+            if (bookingError) {
+              bookingError.textContent = err.message || 'Could not verify Google account.';
+              bookingError.classList.remove('hidden');
+            }
+          }
+        }
+
+        let googleEnabled = false;
+
+        if (logoutBtn) {
+          logoutBtn.addEventListener('click', async () => {
+            try {
+              await fetch('/api/auth/logout', { method: 'POST' });
+            } catch (_) {}
+            showSignedOutState(googleEnabled);
+          });
+        }
+
+        Promise.all([
+          fetch('/api/auth/google/config').then(r => r.json()).catch(() => ({ enabled: false })),
+          fetch('/api/auth/me').then(r => r.json()).catch(() => ({ authenticated: false }))
+        ]).then(([cfg, me]) => {
+          googleEnabled = Boolean(cfg && cfg.enabled && cfg.clientId);
+
+          if (googleEnabled) {
+            const initGsi = () => {
+              if (window.google && window.google.accounts && window.google.accounts.id) {
+                window.google.accounts.id.initialize({
+                  client_id: cfg.clientId,
+                  callback: handleGoogleCredential
+                });
+                if (signinBtn) {
+                  window.google.accounts.id.renderButton(signinBtn, {
+                    theme: 'outline',
+                    size: 'medium',
+                    text: 'continue_with',
+                    shape: 'pill'
+                  });
+                }
+              } else {
+                setTimeout(initGsi, 250);
+              }
+            };
+            initGsi();
+          }
+
+          if (me && me.authenticated && me.user) {
+            applySignedInUser(me.user);
+          } else {
+            showSignedOutState(googleEnabled);
+          }
+        });
+      })();
 
       window.closeBookingModal = function () {
         bookingModal.classList.add('hidden');

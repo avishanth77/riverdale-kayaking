@@ -8,10 +8,14 @@ const cookieParser = require('cookie-parser');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const { z } = require('zod');
+const { OAuth2Client } = require('google-auth-library');
 const db = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const googleClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(process.env.MONGODB_URI || 'riverdale_local_session_secret').digest('hex');
 
 // Trust Render / reverse proxy for accurate client IP & HTTPS detection
 app.set('trust proxy', 1);
@@ -24,17 +28,19 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 if (!fs.existsSync(PUBLIC_DIR)) fs.mkdirSync(PUBLIC_DIR, { recursive: true });
 
-// Security Headers
+// Security Headers (configured to allow Google Identity Services Sign-In popup)
 app.use(helmet({
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.tailwindcss.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "https://cdn.tailwindcss.com", "https://accounts.google.com/gsi/client"],
       scriptSrcAttr: ["'unsafe-inline'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://accounts.google.com/gsi/style"],
       fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
       imgSrc: ["'self'", "data:", "https:"],
-      connectSrc: ["'self'"],
+      frameSrc: ["'self'", "https://accounts.google.com"],
+      connectSrc: ["'self'", "https://accounts.google.com"],
       frameAncestors: ["'none'"]
     }
   },
@@ -286,6 +292,106 @@ app.get('/api/admin/me', async (req, res) => {
   } catch (err) {
     res.json({ authenticated: false });
   }
+});
+
+// -------------------------------------------------------------
+// Customer Google Sign-In (OAuth 2.0 / OpenID Connect ID Token)
+// -------------------------------------------------------------
+function signCustomerSession(payload) {
+  const data = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  return `${data}.${sig}`;
+}
+
+function verifyCustomerSession(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [data, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (!parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+app.get('/api/auth/google/config', (req, res) => {
+  res.json({
+    enabled: Boolean(GOOGLE_CLIENT_ID),
+    clientId: GOOGLE_CLIENT_ID || null
+  });
+});
+
+app.post('/api/auth/google', bookingLimiter, async (req, res) => {
+  if (!googleClient || !GOOGLE_CLIENT_ID) {
+    return res.status(503).json({
+      success: false,
+      message: 'Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID to your .env file.'
+    });
+  }
+
+  const { credential } = req.body || {};
+  if (typeof credential !== 'string' || !credential) {
+    return res.status(400).json({ success: false, message: 'Missing Google credential token' });
+  }
+
+  try {
+    const ticket = await googleClient.verifyIdToken({
+      idToken: credential,
+      audience: GOOGLE_CLIENT_ID
+    });
+    const payload = ticket.getPayload();
+    if (!payload || !payload.email || payload.email_verified !== true) {
+      return res.status(401).json({ success: false, message: 'Google account email is not verified' });
+    }
+
+    const user = {
+      sub: payload.sub,
+      name: payload.name || payload.email.split('@')[0],
+      email: payload.email,
+      picture: payload.picture || '',
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000
+    };
+
+    const sessionToken = signCustomerSession(user);
+    const isHttps = process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https';
+
+    res.cookie('customer_token', sessionToken, {
+      httpOnly: true,
+      secure: isHttps,
+      sameSite: 'lax',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: '/'
+    });
+
+    res.json({
+      success: true,
+      user: { name: user.name, email: user.email, picture: user.picture }
+    });
+  } catch (err) {
+    console.error('Google auth verification error:', err.message);
+    res.status(401).json({ success: false, message: 'Invalid or expired Google Sign-In token' });
+  }
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const session = verifyCustomerSession(req.cookies.customer_token);
+  if (!session) {
+    return res.json({ authenticated: false });
+  }
+  res.json({
+    authenticated: true,
+    user: { name: session.name, email: session.email, picture: session.picture }
+  });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  res.clearCookie('customer_token', { path: '/' });
+  res.json({ success: true });
 });
 
 app.post('/api/admin/change-credentials', requireAuth, async (req, res) => {

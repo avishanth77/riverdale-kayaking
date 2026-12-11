@@ -389,6 +389,37 @@ app.get('/api/auth/me', (req, res) => {
   });
 });
 
+app.post('/api/auth/guest', bookingLimiter, (req, res) => {
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(120),
+    contact: z.string().trim().min(3).max(120)
+  }).safeParse(req.body);
+
+  if (!parsed.success) {
+    return res.status(400).json({ success: false, message: 'Please enter a valid name and email/phone' });
+  }
+
+  const user = {
+    name: parsed.data.name,
+    email: parsed.data.contact,
+    picture: '',
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000
+  };
+
+  const sessionToken = signCustomerSession(user);
+  const isHttps = process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https';
+
+  res.cookie('customer_token', sessionToken, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: 'lax',
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+    path: '/'
+  });
+
+  res.json({ success: true, user: { name: user.name, email: user.email, picture: '' } });
+});
+
 app.post('/api/auth/logout', (req, res) => {
   res.clearCookie('customer_token', { path: '/' });
   res.json({ success: true });
@@ -1005,6 +1036,10 @@ app.get('/api/bookings/export/csv', requireAuth, async (req, res) => {
   } catch (err) {
     res.status(500).json({ success: false, message: 'Failed to export CSV' });
   }
+});
+
+app.get(['/login', '/login/'], (req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'login.html'));
 });
 
 // -------------------------------------------------------------
